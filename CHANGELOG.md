@@ -7,6 +7,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 ### Added
 
 - The bar of desktop lyrics opens a panel of controls over it as the pointer comes to rest on it: the song's name and singer, how far it has come with a bar to seek by that seeks once let go, the buttons to skip, to pause, and one to close the bar, turning its setting off with it. The panel passes the pointer through again, and the bar stands where it was, once the pointer leaves.
+- The panel is one tight row: the song's name and singer at the left, as wide as they are and running through the room as a ticker when the name outgrows it; the bar to seek fills the width left over; the buttons sit at the right. The bar's window keeps room for the panel below its words always, not shrinking beneath it.
 
 ## [0.1.26.3] - 2026-12-02
 

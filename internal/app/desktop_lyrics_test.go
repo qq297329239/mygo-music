@@ -85,7 +85,7 @@ func TestDesktopLyricsViewFollowsTheSong(t *testing.T) {
 	a.pl.Attach(audio.NewPlayer(&silence{}))
 	a.dlyr.sync()
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, barHeight(a.settings.DesktopLyricsSize, false))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(a.settings.DesktopLyricsSize, false))
 	a.pl.Seek(1 * time.Second)
 	tt.Frame() // still in the intro
 	if tt.HasText("first line") || tt.HasText("second line") {
@@ -173,8 +173,22 @@ func TestDesktopLyricsControls(t *testing.T) {
 
 	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(0, false))
 	tt.Frame()
-	if !tt.HasText("一") {
-		t.Fatalf("no song name in the panel: %q", tt.Texts())
+	// The song's name is drawn in the panel, at its left: a box with nothing
+	// in it but its own drawing was once laid out no height, and the clip of
+	// that empty room hid the line with it.
+	if img := tt.Image(); img != nil {
+		lit := false
+		for y := 4; y < 32 && !lit; y++ {
+			for x := 10; x < 60; x++ {
+				if r, g, b, _ := img.At(x, y).RGBA(); r > 40000 && g > 40000 && b > 40000 {
+					lit = true
+					break
+				}
+			}
+		}
+		if !lit {
+			t.Error("no song name drawn in the panel")
+		}
 	}
 	if err := tt.Click(T("Next")); err != nil {
 		t.Fatal(err)
@@ -225,6 +239,26 @@ func TestDesktopLyricsControls(t *testing.T) {
 	}
 }
 
+// The marquee holds a moment at each end, crossing at 30 pixels a second, and
+// comes back the way it went.
+func TestDesktopLyricsMarquee(t *testing.T) {
+	over := float32(60)
+	run := over/30 + 1.2 // 3.2 seconds one way
+	start := time.Unix(0, 0)
+	if got := marquee(start, over); got != 0 {
+		t.Fatalf("at the start: %v", got)
+	}
+	if got := marquee(start.Add(time.Duration(float64(run/2)*float64(time.Second))), over); got < over/2-1 || got > over/2+1 {
+		t.Fatalf("half the slide: %v", got)
+	}
+	if got := marquee(start.Add(time.Duration(float64(run)*float64(time.Second))), over); got != over {
+		t.Fatalf("at the end: %v", got)
+	}
+	if got := marquee(start.Add(time.Duration((float64(run)+0.6)*float64(time.Second))), over); got < over/2 {
+		t.Fatalf("on the way back: %v", got)
+	}
+}
+
 // The single-line bar shows the line being sung but not the one under it.
 func TestDesktopLyricsSingleLine(t *testing.T) {
 	a := newTestApp()
@@ -236,7 +270,7 @@ func TestDesktopLyricsSingleLine(t *testing.T) {
 	a.pl.Attach(audio.NewPlayer(&silence{}))
 	a.dlyr.sync()
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, barHeight(a.settings.DesktopLyricsSize, true))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(a.settings.DesktopLyricsSize, true))
 	a.pl.Seek(5 * time.Second)
 	tt.Frame() // the second line sings, alone
 	if !tt.HasText("second line") {

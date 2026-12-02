@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ const desktopLyricsW = 920
 
 // controlsH is how tall the panel of controls stands over the bar, opened
 // over it as the pointer comes over the bar.
-const controlsH = 76
+const controlsH = 36
 
 // pointerWatch is told on the main thread whether the pointer is over the
 // bar, which the shell has to be asked of while the window passes the
@@ -38,6 +39,7 @@ type desktopLyrics struct {
 	shown     bool         // whether the bar shows, as it last asked
 	hover     bool         // whether the panel of controls is open over it
 	scrub     scrubState   // the panel's bar, seeking once let go
+	busy      time.Time    // the listener dragging the bar, as last heard of
 	w, h      int          // the window's size as last placed, 0 before that
 	applying  bool         // placing it itself, not by the listener's hand
 	saveTimer *time.Timer  // debounces keeping the bar's place as it's dragged
@@ -95,15 +97,17 @@ func (d *desktopLyrics) place() (x, y, w, h int) {
 	s := &d.a.settings
 	disp := mygo.Screen.PrimaryDisplay()
 	wa := disp.WorkArea
+	// The window stands the panel of controls taller than the bar: the panel
+	// shows over that room as the pointer comes over it, drawn there.
 	if s.DesktopLyricsTaskbar && (!s.DesktopLyricsUnlocked || s.DesktopLyricsW == 0 || s.DesktopLyricsH == 0) {
 		if tx, ty, tw, th, ok := taskbarRect(disp.Bounds, wa); ok {
-			return tx, ty, tw, th
+			return tx, ty, tw, th + controlsH
 		}
 		// A taskbar beside the work, above it, or hidden until the pointer
 		// asks leaves no strip to sit on; float as ever instead.
 	}
 	if s.DesktopLyricsW > 0 && s.DesktopLyricsH > 0 {
-		w, h = s.DesktopLyricsW, s.DesktopLyricsH
+		w, h = s.DesktopLyricsW, s.DesktopLyricsH+controlsH
 		// To the edge of the screen, not the work area: the bar may be left
 		// on the taskbar, which the work area leaves out.
 		x = min(max(s.DesktopLyricsX, disp.Bounds.X), disp.Bounds.X+disp.Bounds.Width-w)
@@ -111,7 +115,7 @@ func (d *desktopLyrics) place() (x, y, w, h int) {
 		return
 	}
 	w = min(desktopLyricsW, wa.Width-32)
-	h = barHeight(s.DesktopLyricsSize, s.DesktopLyricsSingle || s.DesktopLyricsTaskbar)
+	h = barHeight(s.DesktopLyricsSize, s.DesktopLyricsSingle || s.DesktopLyricsTaskbar) + controlsH
 	x = wa.X + (wa.Width-w)/2
 	y = wa.Y + wa.Height - h - 6
 	return
@@ -166,19 +170,24 @@ func (d *desktopLyrics) applyMode() {
 	d.win.SetIgnoreMouseEvents(!free)
 	d.win.SetResizable(free)
 	if free {
-		d.win.SetMinimumSize(360, 40)
+		// No smaller than the panel of controls over the words: dragging it
+		// any smaller only cuts what shows.
+		d.win.SetMinimumSize(360, controlsH+40)
 		// Resizing brings the frame DWM draws back: hide it once more.
 		hideWindowBorder(d.win.NativeHandle())
 	}
 }
 
 // movedPlace keeps where the listener leaves the bar, saved once they stop
-// dragging it.
+// dragging it. A drag of the bar with the panel of controls open is a drag of
+// the bar just the same: the window it moves is the panel's too, taller and
+// higher than the bar by the panel.
 func (d *desktopLyrics) movedPlace() {
 	s := &d.a.settings
 	if d.win == nil || d.applying || !s.DesktopLyricsUnlocked {
 		return
 	}
+	d.busy = time.Now()
 	d.w, d.h = d.win.Size()
 	if d.saveTimer != nil {
 		d.saveTimer.Stop()
@@ -188,14 +197,24 @@ func (d *desktopLyrics) movedPlace() {
 	})
 }
 
+// barRect is the bar's own place in its window: the window stands it over the
+// room the panel of controls takes above it, drawn there only as the pointer
+// comes over it.
+func (d *desktopLyrics) barRect() (x, y, w, h int) {
+	x, y = d.win.Position()
+	w, h = d.win.Size()
+	y += controlsH
+	h -= controlsH
+	return
+}
+
 // savePlace writes the bar's place to the settings, there for the next run.
 func (d *desktopLyrics) savePlace() {
 	if d.win == nil {
 		return
 	}
 	s := &d.a.settings
-	s.DesktopLyricsX, s.DesktopLyricsY = d.win.Position()
-	s.DesktopLyricsW, s.DesktopLyricsH = d.win.Size()
+	s.DesktopLyricsX, s.DesktopLyricsY, s.DesktopLyricsW, s.DesktopLyricsH = d.barRect()
 	s.save()
 }
 
@@ -227,29 +246,27 @@ func (d *desktopLyrics) sync() bool {
 	return want
 }
 
-// pointerOver opens the panel of controls over the bar, or closes it, as the
-// pointer comes over the bar or leaves it: the window grows above what the
-// settings place, keeping the bar itself where it sits, and takes the pointer
-// while the panel is open. Called on the main thread.
+// pointerOver shows the panel of controls over the bar, or hides it, as the
+// pointer comes over the window or leaves it. The window stands the room for
+// it already; only what it draws, and the pointer it takes, change, so the
+// window is asked to draw again for what changed. A drag of the bar opens
+// nothing: the panel flashing in as the drag begins only distracts. Called on
+// the main thread.
 func (d *desktopLyrics) pointerOver(in bool) {
+	if in && time.Since(d.busy) < 400*time.Millisecond {
+		return // the listener is dragging the bar
+	}
 	if d.win == nil || !d.shown || d.hover == in {
 		return
 	}
 	d.hover = in
-	d.applying = true // its own moves are not the listener's
-	defer func() { d.applying = false }()
-	x, y, w, h := d.place()
 	if in {
-		d.w, d.h = w, h
-		d.win.SetPosition(x, y-controlsH)
-		d.win.SetSize(w, h+controlsH)
 		d.win.SetIgnoreMouseEvents(false) // the panel takes the pointer
 	} else {
-		d.win.SetPosition(x, y)
-		d.win.SetSize(w, h)
 		free := d.a.settings.DesktopLyricsUnlocked
 		d.win.SetIgnoreMouseEvents(!free)
 	}
+	d.win.Invalidate() // the panel comes, or goes, as the pointer does
 }
 
 // close turns the bar off by hand: the setting that shows it goes off with
@@ -275,86 +292,135 @@ func (d *desktopLyrics) controls(c *ui.Context) {
 	}
 	pos, dur := pl.Position(), pl.Duration()
 	// The panel sits over the bar, over whatever is under the bar, to read
-	// as one piece with it.
+	// as one piece with it: the song and where it has come, all in a line.
 	ui.Box(c.Key("controls")).Absolute().Left(0).Right(0).Top(0).Height(controlsH).
-		Radius(12).Background(ui.RGBA(12, 12, 16, 0.85)).
-		Padding(8, 16, 10, 16).Children(func() {
-		// The song's name and who sings it, and the buttons.
-		ui.Row(c.Key("head")).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c.Key("name"), name).FontSize(14).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).
-				TextColor(white).TextShadow(0, 1, 4, ui.RGBA(0, 0, 0, 0.4))
+		Radius(10).Background(ui.RGBA(12, 12, 16, 0.85)).
+		Padding(4, 10, 4, 10).Children(func() {
+		ui.Row(c.Key("panel")).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
+			// The song's name and who sings it in one, taking the width it
+			// needs and the panel has: a line wider than the room it is
+			// given runs through it, as a ticker does. Drawing it here,
+			// rather than as text in the layout, is what knows the room's
+			// width, after the layout hands it out.
+			song := name
 			if by != "" {
-				ui.Text(c.Key("by"), by).FontSize(12).SingleLine().Shrink(1).MinWidth(0).
-					TextColor(white.Alpha(0.55)).TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.4))
+				song = name + " - " + by
 			}
-			ui.Box(c).Grow(1).MinWidth(0)
-			ui.Row(c.Key("buttons")).AlignItems(ui.Center).Gap(2).Children(func() {
-				if iconButton(c.Key("prev"), iconPrev, 15, white, T("Previous")).Clicked() {
+			// Measured as the painter draws it, size for size, so the line's
+			// width and height are the room it needs.
+			songW, songH := c.MeasureText(0, ui.Span{Text: song, Size: 12.5})
+			// The line sits at the left as wide as it is, to a point, and
+			// past that runs through the room it has, as a ticker does.
+			// The height it is measured to, too, for a box with nothing in
+			// it is not laid out tall enough to hold what is drawn in it.
+			// A touch wider than measured, for a rasterized line can come out
+			// a hair wider than the measurement and lose its last stroke's
+			// edge to the clip.
+			ui.Box(c.Key("info")).Width(min(songW+2, 420)).Height(songH).Shrink(1).MinWidth(40).Draw(func(p *ui.Painter, r ui.Rect) {
+				// The line's top, for the painter draws from there, set for
+				// its height to sit in the middle of the room.
+				x, y := r.X, r.Y+(r.H-songH)/2
+				draw := func(off float32) {
+					p.Clip(r, 0, func() { p.Text(x-off, y, song, 12.5, white) })
+				}
+				if over := songW - r.W; over > 2 {
+					p.After(50 * time.Millisecond)
+					draw(marquee(p.Now(), over))
+					return
+				}
+				draw(0)
+			})
+			// Where the song is, with the bar to take it elsewhere, growing
+			// into whatever width the line before leaves (Fill would ask
+			// for the whole row, squeezing the line off it).
+			ui.Row(c.Key("progress")).Grow(1).Shrink(1).MinWidth(90).AlignItems(ui.Center).Gap(7).Children(func() {
+				ui.Text(c.Key("at"), clock(pos)).FontSize(10.5).FontWeight(500).
+					TextColor(white.Alpha(0.55)).FontFeatures("tnum")
+				st := &d.scrub
+				sec := dur.Seconds()
+				if !st.active && !st.held {
+					st.v = pos.Seconds()
+				}
+				s := ui.SliderBase(c.Key("scrub"), &st.v, 0, max(sec, 1)).Height(16).Fill().
+					FocusRing(false).Label(T("Progress")).Cursor(ui.CursorPointer)
+				// The press and its release come to the bar wherever the pointer is,
+				// and go on to the slider, which follows the pointer.
+				s.HandleInput(func(ev ui.InputEvent) bool {
+					switch ev.Kind {
+					case ui.InputPointerDown:
+						st.held = ev.Button == 0
+					case ui.InputPointerUp:
+						st.held = false
+					}
+					return false
+				})
+				switch {
+				case st.held:
+					st.active = true
+				case st.active:
+					st.active = false
+					pl.Seek(secs(min(st.v, max(0, sec-1))))
+				}
+				track, fill := white.Alpha(0.2), d.playedColor()
+				s.Draw(func(p *ui.Painter, r ui.Rect) {
+					at := st.v
+					if !st.active {
+						at = pos.Seconds()
+					}
+					frac := clamp01(float32(at / max(sec, 1)))
+					y := r.Y + r.H/2 - 2
+					p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 4}, track, 2)
+					head := r.X + r.W*frac
+					p.Fill(ui.Rect{X: r.X, Y: y, W: max(4, head-r.X), H: 4}, fill, 2)
+					k := float32(0)
+					if s.Hovered() || st.held {
+						k = 10
+					}
+					if k > 0 {
+						p.Fill(ui.Rect{X: head - k/2, Y: r.Y + r.H/2 - k/2, W: k, H: k}, white, k/2)
+					}
+				})
+				ui.Text(c.Key("total"), clock(dur)).FontSize(10.5).FontWeight(500).
+					TextColor(white.Alpha(0.55)).FontFeatures("tnum")
+			})
+			// And the buttons, tight together to leave the song and its bar
+			// the width.
+			ui.Row(c.Key("buttons")).Shrink(0).AlignItems(ui.Center).Gap(0).Children(func() {
+				if panelButton(c.Key("prev"), iconPrev, 10, white, T("Previous")).Clicked() {
 					pl.Prev()
 				}
-				if playButton(c.Key("play"), pl.Playing(), 15, white).Clicked() {
+				if panelPlayButton(c.Key("play"), pl.Playing(), 10, white).Clicked() {
 					pl.TogglePlay()
 				}
-				if iconButton(c.Key("next"), iconNext, 15, white, T("Next")).Clicked() {
+				if panelButton(c.Key("next"), iconNext, 10, white, T("Next")).Clicked() {
 					pl.Next()
 				}
-				if iconButton(c.Key("close"), iconX, 15, white.Alpha(0.8), T("Close")).Clicked() {
+				if panelButton(c.Key("close"), iconX, 10, white.Alpha(0.8), T("Close")).Clicked() {
 					d.close()
 				}
 			})
 		})
-		// Where the song is, with the bar to take it elsewhere.
-		ui.Row(c.Key("progress")).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c.Key("at"), clock(pos)).FontSize(11).FontWeight(500).
-				TextColor(white.Alpha(0.55)).FontFeatures("tnum")
-			st := &d.scrub
-			sec := dur.Seconds()
-			if !st.active && !st.held {
-				st.v = pos.Seconds()
-			}
-			s := ui.SliderBase(c.Key("scrub"), &st.v, 0, max(sec, 1)).Height(16).Fill().
-				FocusRing(false).Label(T("Progress")).Cursor(ui.CursorPointer)
-			// The press and its release come to the bar wherever the pointer is,
-			// and go on to the slider, which follows the pointer.
-			s.HandleInput(func(ev ui.InputEvent) bool {
-				switch ev.Kind {
-				case ui.InputPointerDown:
-					st.held = ev.Button == 0
-				case ui.InputPointerUp:
-					st.held = false
-				}
-				return false
-			})
-			switch {
-			case st.held:
-				st.active = true
-			case st.active:
-				st.active = false
-				pl.Seek(secs(min(st.v, max(0, sec-1))))
-			}
-			track, fill := white.Alpha(0.2), d.playedColor()
-			s.Draw(func(p *ui.Painter, r ui.Rect) {
-				at := st.v
-				if !st.active {
-					at = pos.Seconds()
-				}
-				frac := clamp01(float32(at / max(sec, 1)))
-				y := r.Y + r.H/2 - 2
-				p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 4}, track, 2)
-				head := r.X + r.W*frac
-				p.Fill(ui.Rect{X: r.X, Y: y, W: max(4, head-r.X), H: 4}, fill, 2)
-				k := float32(0)
-				if s.Hovered() || st.held {
-					k = 10
-				}
-				if k > 0 {
-					p.Fill(ui.Rect{X: head - k/2, Y: r.Y + r.H/2 - k/2, W: k, H: k}, white, k/2)
-				}
-			})
-			ui.Text(c.Key("total"), clock(dur)).FontSize(11).FontWeight(500).
-				TextColor(white.Alpha(0.55)).FontFeatures("tnum")
-		})
 	})
+}
+
+// marquee is where a line too wide by over for the room it has stands in its
+// run through: held a moment at each end, running across and back, at about
+// 30 pixels a second.
+func marquee(now time.Time, over float32) float32 {
+	run := over/30 + 1.2 // seconds one way, holding 1.2 at each end
+	cyc := 2 * float64(run)
+	ph := math.Mod(float64(now.UnixMilli())/1000, cyc)
+	if ph > float64(run) {
+		ph = cyc - ph // on the way back
+	}
+	slide, span := ph-1.2, float64(max(run-2.4, 0.05))
+	if slide <= 0 {
+		return 0
+	}
+	if slide >= span {
+		return over
+	}
+	return over * float32(slide/span)
 }
 
 // playedColor is what the sung words draw in: the listener's pick, or the
@@ -364,6 +430,37 @@ func (d *desktopLyrics) playedColor() ui.Color {
 		return v
 	}
 	return d.a.pal.accent
+}
+
+// panelButton is the round button of the panel over the bar, tighter than
+// the loose ones elsewhere: the song and its bar take the width.
+func panelButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
+	b := panelRoundButton(c, size, color, label)
+	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+	return b
+}
+
+// panelPlayButton is panelButton that plays and pauses.
+func panelPlayButton(c *ui.Context, playing bool, size float32, color ui.Color) ui.Element {
+	b := panelRoundButton(c, size, color, T("Play/Pause"))
+	b.Children(func() { playPause(c, b, playing, size) })
+	return b
+}
+
+// panelRoundButton is the button of panelButton, without its icon.
+func panelRoundButton(c *ui.Context, size float32, color ui.Color, label string) ui.Element {
+	b := ui.ButtonBase(c).Size(size+8, size+8).Center().Radius(999).Label(label).TextColor(color)
+	bg := ui.Transparent
+	if b.Hovered() {
+		bg = ui.RGBA(128, 128, 128, 0.14)
+	}
+	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	pose := ui.Pose{}
+	if b.Pressed() {
+		pose.Scale = 0.88
+	}
+	b.AnimatePose(pose, ui.Snappy)
+	return b
 }
 
 // pendingColor is what the words to come draw in: the listener's pick, or a
@@ -482,7 +579,7 @@ func (d *desktopLyrics) view(c *ui.Context) {
 	}
 	size := float32(max(s.DesktopLyricsSize, 12))
 	if s.DesktopLyricsTaskbar && d.h > 0 {
-		size = max(12, min(size, float32(d.h)-14)) // fit the taskbar's strip
+		size = max(12, min(size, float32(d.h)-controlsH-14)) // fit the taskbar's strip
 	}
 	weight := s.DesktopLyricsWeight
 	if weight == 0 {
@@ -498,13 +595,9 @@ func (d *desktopLyrics) view(c *ui.Context) {
 	roll := ui.Box(c.Key("roll")).Fill().AnimateTo("at", float32(cur),
 		ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond}})
 	in := clamp01(float32(cur) - roll)
-	// The line sits at the foot of the window, under the panel of controls
-	// when it is open over it.
-	over := float32(0)
-	if d.hover {
-		over = controlsH
-	}
-	col := ui.Column(c.Key("col")).Absolute().Left(0).Right(0).Top(over).Bottom(0).Center().
+	// The line sits at the foot of the window, under the room the panel of
+	// controls takes above it.
+	col := ui.Column(c.Key("col")).Absolute().Left(0).Right(0).Top(controlsH).Bottom(0).Center().
 		AlignItems(items).Gap(6)
 	if free {
 		col.DragWindow() // the unlocked bar moves by its face
