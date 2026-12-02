@@ -2,6 +2,12 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.26.3] - 2026-12-02
+
+### Added
+
+- Settings > Playback on Windows can pause the song when the output device changes or goes away, instead of the song playing on at the new one. The song stays paused until played by hand.
+
 ## [0.1.26.2] - 2026-12-02
 
 ### Changed
@@ -279,6 +285,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.26.3]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.2...v0.1.26.3
 [0.1.26.2]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.1...v0.1.26.2
 [0.1.26.1]: https://github.com/qq297329239/mygo-music/compare/v0.1.26...v0.1.26.1
 [0.1.26]: https://github.com/qq297329239/mygo-music/compare/v0.1.25...v0.1.26

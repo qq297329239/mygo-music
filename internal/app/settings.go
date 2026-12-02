@@ -91,6 +91,9 @@ type settings struct {
 	// Normalize evens out the loudness of tracks, by what their source
 	// measured of each.
 	Normalize bool `json:"normalize"`
+	// AutoPause pauses the song when the output device changes or goes away,
+	// instead of the song playing on at the new one.
+	AutoPause bool `json:"autoPause,omitempty"`
 	// HotComments shows a song's top comments in its quiet parts, in place of
 	// the lyrics (quietComment), for a source with comments: the listener
 	// turns it on.

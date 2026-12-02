@@ -610,6 +610,16 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				a.changed()
 			}
 		})
+		// Windows only, where the app watches for the device itself; elsewhere
+		// the audio layer plays on at the new device, which this would only
+		// stand in for.
+		if runtime.GOOS == "windows" {
+			row(T("Auto-Pause on Device Change"), T("Pause the song when the output device changes or goes away, instead of playing on at the new one"), func() {
+				if ui.Switch(c.Key("auto-pause"), &s.AutoPause).Label(T("Auto-Pause on Device Change")).Changed() {
+					a.changed()
+				}
+			})
+		}
 	})
 
 	add("cache", T("Cache"), iconDatabase, func(row settingsRow, block settingsBlock) {

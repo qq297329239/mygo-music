@@ -393,6 +393,8 @@ func Run() error {
 		if runtime.GOOS == "darwin" {
 			a.notch = newNotch(a)
 		}
+		// The song pauses when the output device changes, once asked for.
+		a.watchDevices()
 		// The bar of lyrics over the taskbar, on any display's OS.
 		a.dlyr = newDesktopLyrics(a)
 		// From the menu bar alone, the Dock icon shows while the window
@@ -461,4 +463,14 @@ func Run() error {
 		a.openLink(link)
 	})
 	return mygo.App.Run()
+}
+
+// deviceChanged pauses the song when the default output device went or
+// changed, when the listener asked for that (AutoPause): the audio layer
+// would otherwise play the song on at the new device.
+func (a *app) deviceChanged() {
+	if !a.settings.AutoPause || a.pl == nil || !a.pl.Playing() {
+		return
+	}
+	a.pl.TogglePlay() // pauses, fading out
 }
