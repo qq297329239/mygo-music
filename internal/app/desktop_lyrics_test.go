@@ -161,7 +161,9 @@ func TestDesktopLyricsControls(t *testing.T) {
 	a := newTestApp()
 	a.dlyr = &desktopLyrics{a: a}
 	a.settings.DesktopLyrics = true
-	a.pl.Cue([]music.Track{song("1", "一"), song("2", "二"), song("3", "三")})
+	// English names: the pixel look below needs letters drawn, and a CI Linux
+	// has no font for Chinese ones.
+	a.pl.Cue([]music.Track{song("1", "One"), song("2", "Two"), song("3", "Three")})
 	a.pl.SetLyrics(twoLines())
 	out := audio.NewPlayer(&silence{})
 	out.SetVolume(0)
