@@ -33,6 +33,8 @@ var (
 	procSetWindowPos    = user32.NewProc("SetWindowPos")
 	procSetWinEventHook = user32.NewProc("SetWinEventHook")
 	procUnhookWinEvent  = user32.NewProc("UnhookWinEvent")
+	procGetCursorPos    = user32.NewProc("GetCursorPos")
+	procGetWindowRect   = user32.NewProc("GetWindowRect")
 )
 
 // swpNo* tell SetWindowPos to move nothing but the window's place in the
@@ -48,15 +50,18 @@ const (
 	objidWindow           = 0
 )
 
-// aboveProc, aboveHook and aboveTicker are the watch that keeps the bar of
-// lyrics at the top of the stack of windows on top: a hook on the foreground
-// changing and on windows showing and hiding, as when the listener works
-// the taskbar's icons, its start menu or its tray's panels, and a slow look
-// for any of them quietly keeping the bar down.
+// aboveProc, aboveHook, aboveTicker and the pointer's ptrTicker are the
+// watch that keeps the bar of lyrics at the top of the stack of windows on
+// top — a hook on the foreground changing and on windows showing and hiding,
+// as when the listener works the taskbar's icons, its start menu or its
+// tray's panels, and a slow look in between for any of them quietly keeping
+// the bar down — and that sees the pointer over the bar, which the shell has
+// to be asked of while the window passes the pointer through.
 var (
 	aboveHWND   uintptr
 	aboveHook   uintptr
 	aboveTicker *time.Ticker
+	ptrTicker   *time.Ticker
 	aboveProc   = syscall.NewCallback(func(hook, event, ehwnd uintptr, idObject, idChild int32, thread, ms uintptr) uintptr {
 		if idObject == objidWindow {
 			mygo.RunOnMain(func() { restateOnTop(aboveHWND) })
@@ -65,8 +70,14 @@ var (
 	})
 )
 
+// xpoint and xrect are a point and a rectangle as the shell says them.
+type xpoint struct{ X, Y int32 }
+
+type xrect struct{ L, T, R, B int32 }
+
 // keepOnTop watches while on, on the main thread: each time the shell lifts
-// one of its windows over the bar, it restates the bar's place at the top.
+// one of its windows over the bar, it restates the bar's place at the top, and
+// it tells the bar as the pointer comes over it or leaves it.
 func keepOnTop(hwnd uintptr, on bool) {
 	if on {
 		aboveHWND = hwnd
@@ -82,6 +93,10 @@ func keepOnTop(hwnd uintptr, on bool) {
 				}
 			}()
 		}
+		if ptrTicker == nil {
+			ptrTicker = time.NewTicker(100 * time.Millisecond)
+			go watchBarPointer()
+		}
 		restateOnTop(hwnd)
 		return
 	}
@@ -90,10 +105,56 @@ func keepOnTop(hwnd uintptr, on bool) {
 		aboveTicker.Stop()
 		aboveTicker = nil
 	}
+	if ptrTicker != nil {
+		ptrTicker.Stop()
+		ptrTicker = nil
+	}
 	if aboveHook != 0 {
 		procUnhookWinEvent.Call(aboveHook)
 		aboveHook = 0
 	}
+}
+
+// watchBarPointer tells the bar whether the pointer is over it, settled
+// there for a moment first: a pass across the bar on its way to the taskbar
+// under it opens nothing.
+func watchBarPointer() {
+	over, out, said := 0, 0, false
+	for range ptrTicker.C {
+		if aboveHWND == 0 || pointerWatch == nil {
+			over, out, said = 0, 0, false
+			continue
+		}
+		if pointerIn(aboveHWND) {
+			over, out = over+1, 0
+		} else {
+			out, over = out+1, 0
+		}
+		if over >= 2 && !said {
+			said = true
+			in := true
+			mygo.RunOnMain(func() { pointerWatch(in) })
+		}
+		if out >= 2 && said {
+			said = false
+			in := false
+			mygo.RunOnMain(func() { pointerWatch(in) })
+		}
+	}
+}
+
+// pointerIn says whether the pointer is within the window, in the shell's
+// own pixels.
+func pointerIn(hwnd uintptr) bool {
+	var pt xpoint
+	if r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); r == 0 {
+		return false
+	}
+	var r xrect
+	if ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return false
+	}
+	return pt.X >= r.L && pt.X < r.R && pt.Y >= r.T && pt.Y < r.B
 }
 
 // restateOnTop puts the window back at the top of the stack of windows on

@@ -155,6 +155,76 @@ func TestDesktopLyricsBarHeight(t *testing.T) {
 	}
 }
 
+// The panel over the bar plays the song from it, seeks by its bar, and turns
+// the bar off together with the setting that shows it.
+func TestDesktopLyricsControls(t *testing.T) {
+	a := newTestApp()
+	a.dlyr = &desktopLyrics{a: a}
+	a.settings.DesktopLyrics = true
+	a.pl.Cue([]music.Track{song("1", "一"), song("2", "二"), song("3", "三")})
+	a.pl.SetLyrics(twoLines())
+	out := audio.NewPlayer(&silence{})
+	out.SetVolume(0)
+	out.Play()
+	a.pl.Attach(out)
+	defer out.Close()
+	a.dlyr.sync()
+	a.dlyr.hover = true
+
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(0, false))
+	tt.Frame()
+	if !tt.HasText("一") {
+		t.Fatalf("no song name in the panel: %q", tt.Texts())
+	}
+	if err := tt.Click(T("Next")); err != nil {
+		t.Fatal(err)
+	}
+	if cur := a.pl.Current(); cur.ID != "2" {
+		t.Fatalf("next went to %s", cur.ID)
+	}
+	if err := tt.Click(T("Previous")); err != nil {
+		t.Fatal(err)
+	}
+	if cur := a.pl.Current(); cur.ID != "1" {
+		t.Fatalf("prev went to %s", cur.ID)
+	}
+	if err := tt.Click(T("Play/Pause")); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Playing() {
+		t.Error("still playing after the pause button")
+	}
+	if err := tt.Click(T("Play/Pause")); err != nil {
+		t.Fatal(err)
+	}
+	if !a.pl.Playing() {
+		t.Error("still paused after the play button")
+	}
+	// The panel's bar seeks once, where it is let go, as the player's does.
+	bar, ok := tt.Find(T("Progress"))
+	if !ok {
+		t.Fatal("no progress bar in the panel")
+	}
+	y := bar.Y + bar.H/2
+	at := func(f float32) float32 { return bar.X + bar.W*f }
+	tt.Press(at(0.25), y)
+	tt.Frame()
+	tt.Move(at(0.6), y)
+	tt.Frame()
+	tt.Release(at(0.6), y)
+	tt.Frame()
+	if pos := a.pl.Position(); pos < 110*time.Second || pos > 130*time.Second {
+		t.Errorf("let go at 60%%, at %v", pos)
+	}
+	// The close button turns the bar off with its setting.
+	if err := tt.Click(T("Close")); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.DesktopLyrics || a.dlyr.shown {
+		t.Fatal("the bar or its setting stayed on after the close button")
+	}
+}
+
 // The single-line bar shows the line being sung but not the one under it.
 func TestDesktopLyricsSingleLine(t *testing.T) {
 	a := newTestApp()

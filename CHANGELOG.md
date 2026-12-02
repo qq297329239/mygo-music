@@ -2,6 +2,12 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.26.4] - 2026-12-02
+
+### Added
+
+- The bar of desktop lyrics opens a panel of controls over it as the pointer comes to rest on it: the song's name and singer, how far it has come with a bar to seek by that seeks once let go, the buttons to skip, to pause, and one to close the bar, turning its setting off with it. The panel passes the pointer through again, and the bar stands where it was, once the pointer leaves.
+
 ## [0.1.26.3] - 2026-12-02
 
 ### Added
@@ -285,6 +291,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.26.4]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.3...v0.1.26.4
 [0.1.26.3]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.2...v0.1.26.3
 [0.1.26.2]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.1...v0.1.26.2
 [0.1.26.1]: https://github.com/qq297329239/mygo-music/compare/v0.1.26...v0.1.26.1
