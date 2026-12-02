@@ -2,6 +2,12 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.26.2] - 2026-12-02
+
+### Changed
+
+- Nothing new in the app itself; a release to try the update flow of this fork's own builds.
+
 ## [0.1.26.1] - 2026-12-02
 
 ### Added
@@ -273,6 +279,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.26.2]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.1...v0.1.26.2
 [0.1.26.1]: https://github.com/qq297329239/mygo-music/compare/v0.1.26...v0.1.26.1
 [0.1.26]: https://github.com/qq297329239/mygo-music/compare/v0.1.25...v0.1.26
 [0.1.25]: https://github.com/egoist/mygo-music/compare/v0.1.24...v0.1.25
