@@ -11,6 +11,7 @@ export default ({ command }: { command: string }) => ({
   updates: {
     publicKey: "K2CQcA0NQDvesFBuQ3dTufUQNaQ6Jry7FqJXIm1cbZU=",
     github: "qq297329239/mygo-music",
+    deltas: 0,
   },
   macos: {
     icon: "icon/AppIcon.icon",
