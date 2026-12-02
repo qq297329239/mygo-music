@@ -13,12 +13,6 @@ export default ({ command }: { command: string }) => ({
     github: "qq297329239/mygo-music",
     deltas: 0,
   },
-  macos: {
-    icon: "icon/AppIcon.icon",
-    minimumSystemVersion: "13.0",
-    signingIdentity: "Developer ID Application: xinyu zeng (GJE9R5VE87)",
-    notarize: { keychainProfile: "notary" },
-  },
   linux: {
     comment: "A music player for your files and more",
     categories: ["AudioVideo", "Audio", "Player"],
