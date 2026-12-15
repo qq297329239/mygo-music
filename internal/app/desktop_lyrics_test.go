@@ -86,7 +86,7 @@ func TestDesktopLyricsViewFollowsTheSong(t *testing.T) {
 	a.pl.Attach(audio.NewPlayer(&silence{}))
 	a.dlyr.sync()
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(controlsH+barHeight(a.settings.DesktopLyricsSize, false)))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(barHeight(a.settings.DesktopLyricsSize, false)))
 	a.pl.Seek(1 * time.Second)
 	tt.Frame() // still in the intro
 	if tt.HasText("first line") || tt.HasText("second line") {
@@ -174,7 +174,7 @@ func TestDesktopLyricsControls(t *testing.T) {
 	a.dlyr.sync()
 	a.dlyr.hover = true
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(controlsH+barHeight(0, false)))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(barHeight(0, false)))
 	tt.Frame()
 	// The song's name is drawn in the panel, at its left: a box with nothing
 	// in it but its own drawing was once laid out no height, and the clip of
@@ -273,7 +273,7 @@ func TestDesktopLyricsSingleLine(t *testing.T) {
 	a.pl.Attach(audio.NewPlayer(&silence{}))
 	a.dlyr.sync()
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(controlsH+barHeight(a.settings.DesktopLyricsSize, true)))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(barHeight(a.settings.DesktopLyricsSize, true)))
 	a.pl.Seek(5 * time.Second)
 	tt.Frame() // the second line sings, alone
 	if !tt.HasText("second line") {

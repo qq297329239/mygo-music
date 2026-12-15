@@ -2,6 +2,12 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.27.7] - 2026-12-15
+
+### Fixed
+
+- The desktop lyrics' window is only as tall as the lyrics now. The panel of controls drops down over the words as the pointer comes over the bar instead of standing above it, so the extra height no longer catches the pointer.
+
 ## [0.1.27.6] - 2026-12-15
 
 ### Added
@@ -326,6 +332,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.27.7]: https://github.com/qq297329239/mygo-music/compare/v0.1.27.6...v0.1.27.7
 [0.1.27.6]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.6...v0.1.27.6
 [0.1.27]: https://github.com/egoist/mygo-music/compare/v0.1.26...v0.1.27
 [0.1.26.6]: https://github.com/qq297329239/mygo-music/compare/v0.1.26.5...v0.1.26.6

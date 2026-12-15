@@ -24,8 +24,8 @@ import (
 // desktopLyricsW is the floating bar's width, shrunk on a narrow display.
 const desktopLyricsW = 920
 
-// controlsH is how tall the panel of controls stands over the bar, opened
-// over it as the pointer comes over the bar.
+// controlsH is how tall the panel of controls is, dropping down over the
+// bar's words as the pointer comes over the bar.
 const controlsH = 36
 
 // pointerWatch is told on the main thread whether the pointer is over the
@@ -113,17 +113,15 @@ func (d *desktopLyrics) place() (x, y, w, h int) {
 	s := &d.a.settings
 	disp := mygo.Screen.PrimaryDisplay()
 	wa := disp.WorkArea
-	// The window stands the panel of controls taller than the bar: the panel
-	// shows over that room as the pointer comes over it, drawn there.
 	if s.DesktopLyricsTaskbar && (!s.DesktopLyricsUnlocked || s.DesktopLyricsW == 0 || s.DesktopLyricsH == 0) {
 		if tx, ty, tw, th, ok := taskbarRect(disp.Bounds, wa); ok {
-			return tx, ty, tw, th + controlsH
+			return tx, ty, tw, th
 		}
 		// A taskbar beside the work, above it, or hidden until the pointer
 		// asks leaves no strip to sit on; float as ever instead.
 	}
 	if s.DesktopLyricsW > 0 && s.DesktopLyricsH > 0 {
-		w, h = s.DesktopLyricsW, s.DesktopLyricsH+controlsH
+		w, h = s.DesktopLyricsW, s.DesktopLyricsH
 		// To the edge of the screen, not the work area: the bar may be left
 		// on the taskbar, which the work area leaves out.
 		x = min(max(s.DesktopLyricsX, disp.Bounds.X), disp.Bounds.X+disp.Bounds.Width-w)
@@ -131,7 +129,7 @@ func (d *desktopLyrics) place() (x, y, w, h int) {
 		return
 	}
 	w = min(desktopLyricsW, wa.Width-32)
-	h = barHeight(s.DesktopLyricsSize, s.DesktopLyricsSingle || s.DesktopLyricsTaskbar) + controlsH
+	h = barHeight(s.DesktopLyricsSize, s.DesktopLyricsSingle || s.DesktopLyricsTaskbar)
 	x = wa.X + (wa.Width-w)/2
 	y = wa.Y + wa.Height - h - 6
 	return
@@ -187,18 +185,16 @@ func (d *desktopLyrics) applyMode() {
 	d.win.SetIgnoreMouseEvents(!free)
 	d.win.SetResizable(free)
 	if free {
-		// No smaller than the panel of controls over the words: dragging it
-		// any smaller only cuts what shows.
-		d.win.SetMinimumSize(360, controlsH+40)
+		// No smaller than the bar's shortest stand: dragging it any smaller
+		// only cuts what shows.
+		d.win.SetMinimumSize(360, 40)
 		// Resizing brings the frame DWM draws back: hide it once more.
 		hideWindowBorder(d.win.NativeHandle())
 	}
 }
 
 // movedPlace keeps where the listener leaves the bar, saved once they stop
-// dragging it. A drag of the bar with the panel of controls open is a drag of
-// the bar just the same: the window it moves is the panel's too, taller and
-// higher than the bar by the panel.
+// dragging it.
 func (d *desktopLyrics) movedPlace() {
 	s := &d.a.settings
 	if d.win == nil || d.applying || !s.DesktopLyricsUnlocked {
@@ -214,14 +210,11 @@ func (d *desktopLyrics) movedPlace() {
 	})
 }
 
-// barRect is the bar's own place in its window: the window stands it over the
-// room the panel of controls takes above it, drawn there only as the pointer
-// comes over it.
+// barRect is the bar's own place in its window: the window stands only as
+// tall as the bar, the panel of controls dropping down over it.
 func (d *desktopLyrics) barRect() (x, y, w, h int) {
 	x, y = d.win.Position()
 	w, h = d.win.Size()
-	y += controlsH
-	h -= controlsH
 	return
 }
 
@@ -264,12 +257,12 @@ func (d *desktopLyrics) sync() bool {
 	return want
 }
 
-// pointerOver shows the panel of controls over the bar, or hides it, as the
-// pointer comes over the window or leaves it. The window stands the room for
-// it already; only what it draws, and the pointer it takes, change, so the
-// window is asked to draw again for what changed. A drag of the bar opens
-// nothing: the panel flashing in as the drag begins only distracts. Called on
-// the main thread.
+// pointerOver shows the panel of controls dropping down over the bar's words,
+// or hides it, as the pointer comes over the window or leaves it. The panel
+// covers the words rather than making the window taller; only what it draws,
+// and the pointer it takes, change, so the window is asked to draw again for
+// what changed. A drag of the bar opens nothing: the panel flashing in as the
+// drag begins only distracts. Called on the main thread.
 func (d *desktopLyrics) pointerOver(in bool) {
 	if in && time.Since(d.busy) < 400*time.Millisecond {
 		return // the listener is dragging the bar
@@ -302,8 +295,8 @@ func (d *desktopLyrics) close() {
 func (d *desktopLyrics) controls(pos *ui.Signal[time.Duration]) {
 	a := d.a
 	pl := a.pl
-	// The panel sits over the bar, over whatever is under the bar, to read
-	// as one piece with it: the song and where it has come, all in a line.
+	// The panel drops down over the bar's words, to read as one piece with it:
+	// the song and where it has come, all in a line.
 	ui.Box().Key("controls").Style(
 		style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0),
 		style.Height(controlsH), style.Radius(10),
@@ -660,13 +653,6 @@ func (d *desktopLyrics) view() {
 			ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond}})
 		in := func() float32 { return clamp01(float32(cur.Get()) - roll.Get()) }
 
-		ui.Show(func() bool {
-			d.rev.Get()
-			return d.hover
-		}, func() {
-			d.controls(pos)
-		})
-
 		type lineKey struct {
 			cur, settings, lyr, rev int
 		}
@@ -692,7 +678,7 @@ func (d *desktopLyrics) view() {
 			}
 			size := float32(max(s.DesktopLyricsSize, 12))
 			if s.DesktopLyricsTaskbar && d.h > 0 {
-				size = max(12, min(size, float32(d.h)-controlsH-14)) // fit the taskbar's strip
+				size = max(12, min(size, float32(d.h)-14)) // fit the taskbar's strip
 			}
 			weight := s.DesktopLyricsWeight
 			if weight == 0 {
@@ -703,11 +689,9 @@ func (d *desktopLyrics) view() {
 				align, items = style.Start, style.Start
 			}
 			played, pending := d.playedColor(), d.pendingColor()
-			// The line sits at the foot of the window, under the room the panel of
-			// controls takes above it.
 			col := ui.Column().Key("col").Style(
 				style.Position(style.Absolute), style.Left(0), style.Right(0),
-				style.Top(controlsH), style.Bottom(0),
+				style.Top(0), style.Bottom(0),
 				style.Align(items), style.Justify(style.Center), style.Gap(6),
 			)
 			if s.DesktopLyricsUnlocked {
@@ -759,6 +743,14 @@ func (d *desktopLyrics) view() {
 					}
 				}
 			})
+		})
+
+		// Painted after the words, so the panel that drops down covers them.
+		ui.Show(func() bool {
+			d.rev.Get()
+			return d.hover
+		}, func() {
+			d.controls(pos)
 		})
 	})
 }
