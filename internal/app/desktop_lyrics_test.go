@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -85,7 +86,7 @@ func TestDesktopLyricsViewFollowsTheSong(t *testing.T) {
 	a.pl.Attach(audio.NewPlayer(&silence{}))
 	a.dlyr.sync()
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(a.settings.DesktopLyricsSize, false))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(controlsH+barHeight(a.settings.DesktopLyricsSize, false)))
 	a.pl.Seek(1 * time.Second)
 	tt.Frame() // still in the intro
 	if tt.HasText("first line") || tt.HasText("second line") {
@@ -106,7 +107,7 @@ func TestDesktopLyricsViewFollowsTheSong(t *testing.T) {
 // A word sings from the color to come to the color sung: pending before it,
 // played after, and half way between at half way through.
 func TestDesktopLyricsWordColor(t *testing.T) {
-	played, pending := ui.Hex("#ff0000"), ui.Hex("#00ff00")
+	played, pending := style.Hex("#ff0000"), style.Hex("#00ff00")
 	start, end := 2*time.Second, 4*time.Second
 	if got := wordColor(played, pending, 1*time.Second, start, end); got != pending {
 		t.Fatalf("before the word: got %v", got)
@@ -173,7 +174,7 @@ func TestDesktopLyricsControls(t *testing.T) {
 	a.dlyr.sync()
 	a.dlyr.hover = true
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(0, false))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(controlsH+barHeight(0, false)))
 	tt.Frame()
 	// The song's name is drawn in the panel, at its left: a box with nothing
 	// in it but its own drawing was once laid out no height, and the clip of
@@ -223,11 +224,11 @@ func TestDesktopLyricsControls(t *testing.T) {
 	}
 	y := bar.Y + bar.H/2
 	at := func(f float32) float32 { return bar.X + bar.W*f }
-	tt.Press(at(0.25), y)
+	tt.Press(ui.Point{X: at(0.25), Y: y}, 0)
 	tt.Frame()
-	tt.Move(at(0.6), y)
+	tt.MoveTo(ui.Point{X: at(0.6), Y: y})
 	tt.Frame()
-	tt.Release(at(0.6), y)
+	tt.Release(ui.Point{X: at(0.6), Y: y})
 	tt.Frame()
 	if pos := a.pl.Position(); pos < 110*time.Second || pos > 130*time.Second {
 		t.Errorf("let go at 60%%, at %v", pos)
@@ -272,7 +273,7 @@ func TestDesktopLyricsSingleLine(t *testing.T) {
 	a.pl.Attach(audio.NewPlayer(&silence{}))
 	a.dlyr.sync()
 
-	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, controlsH+barHeight(a.settings.DesktopLyricsSize, true))
+	tt := ui.NewTester(a.dlyr.view, desktopLyricsW, float32(controlsH+barHeight(a.settings.DesktopLyricsSize, true)))
 	a.pl.Seek(5 * time.Second)
 	tt.Frame() // the second line sings, alone
 	if !tt.HasText("second line") {

@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
+	"mygo-music/internal/music"
 )
 
 // The desktop lyrics: a bar of the song's words above the taskbar, frameless,
@@ -36,18 +38,31 @@ var pointerWatch func(in bool)
 type desktopLyrics struct {
 	a         *app
 	win       *mygo.Window // nil in tests, which drive shown themselves
-	shown     bool         // whether the bar shows, as it last asked
-	hover     bool         // whether the panel of controls is open over it
-	scrub     scrubState   // the panel's bar, seeking once let go
-	busy      time.Time    // the listener dragging the bar, as last heard of
-	w, h      int          // the window's size as last placed, 0 before that
-	applying  bool         // placing it itself, not by the listener's hand
-	saveTimer *time.Timer  // debounces keeping the bar's place as it's dragged
+	rev       *ui.Signal[int]
+	shown     bool        // whether the bar shows, as it last asked
+	hover     bool        // whether the panel of controls is open over it
+	scrub     scrubState  // the panel's bar, seeking once let go
+	busy      time.Time   // the listener dragging the bar, as last heard of
+	w, h      int         // the window's size as last placed, 0 before that
+	applying  bool        // placing it itself, not by the listener's hand
+	saveTimer *time.Timer // debounces keeping the bar's place as it's dragged
+}
+
+func (d *desktopLyrics) init() {
+	if d.rev == nil {
+		d.rev = ui.NewSignal(0)
+	}
+}
+
+func (d *desktopLyrics) bump() {
+	d.init()
+	bump(d.rev)
 }
 
 // newDesktopLyrics makes the bar, hidden until lyrics come.
 func newDesktopLyrics(a *app) *desktopLyrics {
 	d := &desktopLyrics{a: a}
+	d.init()
 	x, y, w, h := d.place()
 	d.w, d.h = w, h
 	d.win = mygo.NewWindow(mygo.WindowOptions{
@@ -87,6 +102,7 @@ func newDesktopLyrics(a *app) *desktopLyrics {
 	mygo.Screen.OnDisplaysChanged(func() {
 		d.applySettings()
 	})
+	d.sync()
 	return d
 }
 
@@ -157,6 +173,7 @@ func (d *desktopLyrics) applySettings() {
 	d.win.SetSize(w, h)
 	d.win.SetPosition(x, y)
 	d.applyMode()
+	d.bump()
 }
 
 // applyMode takes the pointer while the bar floats unlocked, on the taskbar
@@ -243,6 +260,7 @@ func (d *desktopLyrics) sync() bool {
 			keepOnTop(0, false)
 		}
 	}
+	d.bump()
 	return want
 }
 
@@ -266,7 +284,7 @@ func (d *desktopLyrics) pointerOver(in bool) {
 		free := d.a.settings.DesktopLyricsUnlocked
 		d.win.SetIgnoreMouseEvents(!free)
 	}
-	d.win.Invalidate() // the panel comes, or goes, as the pointer does
+	d.bump() // the panel comes, or goes, as the pointer does
 }
 
 // close turns the bar off by hand: the setting that shows it goes off with
@@ -281,127 +299,169 @@ func (d *desktopLyrics) close() {
 // sings it, how far it has come and how long it is with a bar to seek by,
 // and the buttons to skip, to pause, to open the settings, and to close the
 // bar itself.
-func (d *desktopLyrics) controls(c *ui.Context) {
-	pl := d.a.pl
-	cur := pl.Current()
-	name, by := "", ""
-	if cur != nil {
-		name = cur.Name
-		if len(cur.Artists) > 0 {
-			by = cur.Artists[0].Name
-		}
-	}
-	pos, dur := pl.Position(), pl.Duration()
+func (d *desktopLyrics) controls(pos *ui.Signal[time.Duration]) {
+	a := d.a
+	pl := a.pl
 	// The panel sits over the bar, over whatever is under the bar, to read
 	// as one piece with it: the song and where it has come, all in a line.
-	ui.Box(c.Key("controls")).Absolute().Left(0).Right(0).Top(0).Height(controlsH).
-		Radius(10).Background(ui.RGBA(12, 12, 16, 0.85)).
-		Padding(4, 10, 4, 10).Children(func() {
-		ui.Row(c.Key("panel")).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
+	ui.Box().Key("controls").Style(
+		style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0),
+		style.Height(controlsH), style.Radius(10),
+		style.Background(style.RGBA(12, 12, 16, 0.85)),
+		style.Padding(4, 10, 4, 10),
+	).Children(func() {
+		ui.Row().Key("panel").Style(
+			style.Width(style.Fill), style.Height(style.Fill),
+			style.Align(style.Center), style.Gap(12),
+		).Children(func() {
 			// The song's name and who sings it in one, taking the width it
 			// needs and the panel has: a line wider than the room it is
 			// given runs through it, as a ticker does. Drawing it here,
 			// rather than as text in the layout, is what knows the room's
 			// width, after the layout hands it out.
-			song := name
-			if by != "" {
-				song = name + " - " + by
-			}
-			// Measured as the painter draws it, size for size, so the line's
-			// width and height are the room it needs.
-			songW, songH := c.MeasureText(0, ui.Span{Text: song, Size: 12.5})
-			// The line sits at the left as wide as it is, to a point, and
-			// past that runs through the room it has, as a ticker does.
-			// The height it is measured to, too, for a box with nothing in
-			// it is not laid out tall enough to hold what is drawn in it.
-			// A touch wider than measured, for a rasterized line can come out
-			// a hair wider than the measurement and lose its last stroke's
-			// edge to the clip.
-			ui.Box(c.Key("info")).Width(min(songW+2, 420)).Height(songH).Shrink(1).MinWidth(40).Draw(func(p *ui.Painter, r ui.Rect) {
-				// The line's top, for the painter draws from there, set for
-				// its height to sit in the middle of the room.
-				x, y := r.X, r.Y+(r.H-songH)/2
-				draw := func(off float32) {
-					p.Clip(r, 0, func() { p.Text(x-off, y, song, 12.5, white) })
+			ui.DynamicOn(func() *music.Track { return a.ps.track.Get() }, func(tr *music.Track) {
+				name, by := "", ""
+				if tr != nil {
+					name = tr.Name
+					if len(tr.Artists) > 0 {
+						by = tr.Artists[0].Name
+					}
 				}
-				if over := songW - r.W; over > 2 {
-					p.After(50 * time.Millisecond)
-					draw(marquee(p.Now(), over))
-					return
+				song := name
+				if by != "" {
+					song = name + " - " + by
 				}
-				draw(0)
+				// Measured as the painter draws it, size for size, so the line's
+				// width and height are the room it needs.
+				layout := ui.ShapeText(song, style.FontSize(12.5), 0)
+				songW, songH := layout.Width, layout.Height
+				// The line sits at the left as wide as it is, to a point, and
+				// past that runs through the room it has, as a ticker does.
+				// The height it is measured to, too, for a box with nothing in
+				// it is not laid out tall enough to hold what is drawn in it.
+				// A touch wider than measured, for a rasterized line can come out
+				// a hair wider than the measurement and lose its last stroke's
+				// edge to the clip.
+				ui.Box().Key("info").Style(
+					style.Width(min(songW+2, 420)), style.Height(songH),
+					style.Shrink(1), style.MinWidth(40),
+				).Draw(func(p *ui.Painter, r ui.Rect) {
+					// The line's top, for the painter draws from there, set for
+					// its height to sit in the middle of the room.
+					x, y := r.X, r.Y+(r.H-songH)/2
+					draw := func(off float32) {
+						p.Clip(r, 0, func() { p.Text(layout, x-off, y, white) })
+					}
+					if over := songW - r.W; over > 2 {
+						p.RepaintAfter(50 * time.Millisecond)
+						draw(marquee(p.Now(), over))
+						return
+					}
+					draw(0)
+				})
 			})
 			// Where the song is, with the bar to take it elsewhere, growing
 			// into whatever width the line before leaves (Fill would ask
 			// for the whole row, squeezing the line off it).
-			ui.Row(c.Key("progress")).Grow(1).Shrink(1).MinWidth(90).AlignItems(ui.Center).Gap(7).Children(func() {
-				ui.Text(c.Key("at"), clock(pos)).FontSize(10.5).FontWeight(500).
-					TextColor(white.Alpha(0.55)).FontFeatures("tnum")
+			ui.Row().Key("progress").Style(
+				style.Grow(1), style.Shrink(1), style.MinWidth(90),
+				style.Align(style.Center), style.Gap(7),
+			).Children(func() {
+				ui.Text(func() string { return clock(pos.Get()) }).Key("at").Style(
+					style.FontSize(10.5), style.FontWeight(500),
+					style.TextColor(white.Alpha(0.55)), style.FontFeatures("tnum"),
+				)
 				st := &d.scrub
-				sec := dur.Seconds()
-				if !st.active && !st.held {
-					st.v = pos.Seconds()
+				st.init()
+				durFn := func() float64 {
+					a.ps.dur.Get()
+					return max(pl.Duration().Seconds(), 1)
 				}
-				s := ui.SliderBase(c.Key("scrub"), &st.v, 0, max(sec, 1)).Height(16).Fill().
-					FocusRing(false).Label(T("Progress")).Cursor(ui.CursorPointer)
+				hovered := ui.NewSignal(false)
+				ui.Watch(func() time.Duration {
+					return pos.Get()
+				}, func(p, _ time.Duration) {
+					if !st.active && !st.held.Peek() {
+						st.v.Set(p.Seconds())
+					}
+				})
+				s := ui.SliderBase(st.v, 0, durFn).Key("scrub").Style(
+					style.Height(16),
+					style.Grow(1), style.Shrink(1), style.MinWidth(0),
+					style.Cursor(style.CursorPointer),
+				).FocusRing(false).Label(T("Progress"))
+				s.OnHover(func(in bool) { hovered.Set(in) })
 				// The press and its release come to the bar wherever the pointer is,
 				// and go on to the slider, which follows the pointer.
-				s.HandleInput(func(ev ui.InputEvent) bool {
+				s.OnPointer(func(ev ui.PointerEvent) {
 					switch ev.Kind {
-					case ui.InputPointerDown:
-						st.held = ev.Button == 0
-					case ui.InputPointerUp:
-						st.held = false
+					case ui.PointerPress:
+						if ev.Button == 0 {
+							st.held.Set(true)
+							st.active = true
+						}
+					case ui.PointerRelease, ui.PointerCancel:
+						if st.held.Peek() {
+							st.held.Set(false)
+						}
+						if st.active {
+							st.active = false
+							dur := pl.Duration().Seconds()
+							pl.Seek(secs(min(st.v.Peek(), max(0, dur-1))))
+						}
 					}
-					return false
 				})
-				switch {
-				case st.held:
-					st.active = true
-				case st.active:
-					st.active = false
-					pl.Seek(secs(min(st.v, max(0, sec-1))))
-				}
-				track, fill := white.Alpha(0.2), d.playedColor()
-				s.Draw(func(p *ui.Painter, r ui.Rect) {
-					at := st.v
-					if !st.active {
-						at = pos.Seconds()
+				s.OnChange(func() {
+					if !st.active && !st.held.Peek() {
+						dur := pl.Duration().Seconds()
+						pl.Seek(secs(min(st.v.Peek(), max(0, dur-1))))
 					}
-					frac := clamp01(float32(at / max(sec, 1)))
+					s.Repaint()
+				})
+				ui.Effect(func() {
+					pos.Get()
+					st.v.Get()
+					st.held.Get()
+					hovered.Get()
+					a.settingsRev.Get()
+					s.Repaint()
+				})
+				s.Draw(func(p *ui.Painter, r ui.Rect) {
+					dur := max(pl.Duration().Seconds(), 1)
+					at := st.v.Peek()
+					if !st.active {
+						at = pos.Peek().Seconds()
+					}
+					frac := clamp01(float32(at / dur))
 					y := r.Y + r.H/2 - 2
-					p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 4}, track, 2)
+					trackColor := p.Theme().Resolve(white.Alpha(0.2))
+					fillColor := p.Theme().Resolve(d.playedColor())
+					p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 4}, trackColor, 2)
 					head := r.X + r.W*frac
-					p.Fill(ui.Rect{X: r.X, Y: y, W: max(4, head-r.X), H: 4}, fill, 2)
+					p.Fill(ui.Rect{X: r.X, Y: y, W: max(4, head-r.X), H: 4}, fillColor, 2)
 					k := float32(0)
-					if s.Hovered() || st.held {
+					if hovered.Peek() || st.held.Peek() {
 						k = 10
 					}
 					if k > 0 {
-						p.Fill(ui.Rect{X: head - k/2, Y: r.Y + r.H/2 - k/2, W: k, H: k}, white, k/2)
+						p.Fill(ui.Rect{X: head - k/2, Y: r.Y + r.H/2 - k/2, W: k, H: k}, p.Theme().Resolve(white), k/2)
 					}
 				})
-				ui.Text(c.Key("total"), clock(dur)).FontSize(10.5).FontWeight(500).
-					TextColor(white.Alpha(0.55)).FontFeatures("tnum")
+				ui.Text(func() string { return clock(a.ps.dur.Get()) }).Key("total").Style(
+					style.FontSize(10.5), style.FontWeight(500),
+					style.TextColor(white.Alpha(0.55)), style.FontFeatures("tnum"),
+				)
 			})
 			// And the buttons, tight together to leave the song and its bar
 			// the width.
-			ui.Row(c.Key("buttons")).Shrink(0).AlignItems(ui.Center).Gap(0).Children(func() {
-				if panelButton(c.Key("prev"), iconPrev, 10, white, T("Previous")).Clicked() {
-					pl.Prev()
-				}
-				if panelPlayButton(c.Key("play"), pl.Playing(), 10, white).Clicked() {
-					pl.TogglePlay()
-				}
-				if panelButton(c.Key("next"), iconNext, 10, white, T("Next")).Clicked() {
-					pl.Next()
-				}
-				if panelButton(c.Key("settings"), iconSettings, 10, white, T("Settings")).Clicked() {
-					d.a.openSettings()
-				}
-				if panelButton(c.Key("close"), iconX, 10, white.Alpha(0.8), T("Close")).Clicked() {
-					d.close()
-				}
+			ui.Row().Key("buttons").Style(
+				style.NoShrink(true), style.Align(style.Center), style.Gap(0),
+			).Children(func() {
+				panelButton(iconPrev, 10, white, T("Previous")).OnClick(func() { pl.Prev() })
+				panelPlayButton(func() bool { return a.ps.playing.Get() }, 10, white).OnClick(func() { pl.TogglePlay() })
+				panelButton(iconNext, 10, white, T("Next")).OnClick(func() { pl.Next() })
+				panelButton(iconSettings, 10, white, T("Settings")).OnClick(func() { a.openSettings() })
+				panelButton(iconX, 10, white.Alpha(0.8), T("Close")).OnClick(func() { d.close() })
 			})
 		})
 	})
@@ -429,7 +489,7 @@ func marquee(now time.Time, over float32) float32 {
 
 // playedColor is what the sung words draw in: the listener's pick, or the
 // theme's accent.
-func (d *desktopLyrics) playedColor() ui.Color {
+func (d *desktopLyrics) playedColor() style.Color {
 	if v, ok := parseHexColor(d.a.settings.DesktopLyricsPlayed); ok {
 		return v
 	}
@@ -438,38 +498,36 @@ func (d *desktopLyrics) playedColor() ui.Color {
 
 // panelButton is the round button of the panel over the bar, tighter than
 // the loose ones elsewhere: the song and its bar take the width.
-func panelButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
-	b := panelRoundButton(c, size, color, label)
-	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+func panelButton(icon *ui.SVG, size float32, color style.Color, label string) ui.Element {
+	b := panelRoundButton(size, color, label)
+	b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
 	return b
 }
 
 // panelPlayButton is panelButton that plays and pauses.
-func panelPlayButton(c *ui.Context, playing bool, size float32, color ui.Color) ui.Element {
-	b := panelRoundButton(c, size, color, T("Play/Pause"))
-	b.Children(func() { playPause(c, b, playing, size) })
+func panelPlayButton(playing func() bool, size float32, color style.Color) ui.Element {
+	b := panelRoundButton(size, color, T("Play/Pause"))
+	b.Children(func() { playPause(playing, size) })
 	return b
 }
 
 // panelRoundButton is the button of panelButton, without its icon.
-func panelRoundButton(c *ui.Context, size float32, color ui.Color, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(size+8, size+8).Center().Radius(999).Label(label).TextColor(color)
-	bg := ui.Transparent
-	if b.Hovered() {
-		bg = ui.RGBA(128, 128, 128, 0.14)
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.88
-	}
-	b.AnimatePose(pose, ui.Snappy)
-	return b
+func panelRoundButton(size float32, color style.Color, label string) ui.Element {
+	return ui.ButtonBase().Style(
+		style.Width(size+8), style.Height(size+8),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(999),
+		style.TextColor(color),
+		style.Background(style.Transparent),
+		style.Hover(style.Background(style.RGBA(128, 128, 128, 0.14))),
+		style.Pressed(style.Scale(0.88)),
+		roundBtnTransition,
+	).Label(label)
 }
 
 // pendingColor is what the words to come draw in: the listener's pick, or a
 // translucent white.
-func (d *desktopLyrics) pendingColor() ui.Color {
+func (d *desktopLyrics) pendingColor() style.Color {
 	if v, ok := parseHexColor(d.a.settings.DesktopLyricsPending); ok {
 		return v
 	}
@@ -478,8 +536,8 @@ func (d *desktopLyrics) pendingColor() ui.Color {
 
 // bgColor is what shows behind the words when asked: the listener's pick
 // with its opacity, or a translucent black.
-func (d *desktopLyrics) bgColor() ui.Color {
-	v := ui.RGB(0, 0, 0)
+func (d *desktopLyrics) bgColor() style.Color {
+	v := style.RGB(0, 0, 0)
 	if got, ok := parseHexColor(d.a.settings.DesktopLyricsBgColor); ok {
 		got.A = 255 // the opacity says how much shows through, not the pick
 		v = got
@@ -494,28 +552,28 @@ func (d *desktopLyrics) bgColor() ui.Color {
 // parseHexColor reads a color written "#rgb", "#rgba", "#rrggbb" or
 // "#rrggbbaa", saying whether it is one. Settings keep their colors as such
 // strings, which the listener may edit by hand.
-func parseHexColor(s string) (ui.Color, bool) {
+func parseHexColor(s string) (style.Color, bool) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
 	if len(h) != 3 && len(h) != 4 && len(h) != 6 && len(h) != 8 {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	for i := 0; i < len(h); i++ {
 		c := h[i]
 		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
-			return ui.Color{}, false
+			return style.Color{}, false
 		}
 	}
-	return ui.Hex("#" + h), true
+	return style.Hex("#" + h), true
 }
 
 // colorHex writes a color for the settings to keep.
-func colorHex(v ui.Color) string {
+func colorHex(v style.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x%02x", v.R, v.G, v.B, v.A)
 }
 
 // wordColor is a word's color at pos: played once sung, pending before, and
 // the mix across it as it sings.
-func wordColor(played, pending ui.Color, pos, start, end time.Duration) ui.Color {
+func wordColor(played, pending style.Color, pos, start, end time.Duration) style.Color {
 	switch {
 	case pos >= end:
 		return played
@@ -546,99 +604,161 @@ func lyricRows(lines []lyrics.Line, cur int) (main, sub string, translated bool)
 // view draws the bar: the line being sung word by word from the color to
 // come to the color sung, its translation or the next line under it, both
 // shadowed to read over anything. A new line floats in.
-func (d *desktopLyrics) view(c *ui.Context) {
-	s := &d.a.settings
-	free := s.DesktopLyricsUnlocked
-	bg := ui.Transparent
-	if s.DesktopLyricsBg {
-		bg = d.bgColor()
-	}
-	c.Root().Background(bg)
-	if !d.shown {
-		return
-	}
-	pl := d.a.pl
-	lines, _ := pl.Lyrics()
-	pos := pl.Position()
-	cur := lyrics.Index(lines, pos)
-	if pl.Playing() && (len(lines) > 0 || d.hover) {
-		// The words light and the lines turn over as the song plays, and the
-		// panel over it shows where it has come.
-		c.After(40 * time.Millisecond)
-	}
-	if d.hover {
-		d.controls(c)
-	}
-	if cur < 0 {
-		return // nothing sung yet
-	}
-	main, sub, translated := lyricRows(lines, cur)
-	if s.DesktopLyricsSingle || s.DesktopLyricsTaskbar {
-		sub = "" // the bar on the taskbar has no room for two lines
-	}
-	lang := lyrics.Lang(lines)
-	subLang := c.Locale() // a translation is in the listener's language
-	if !translated {
-		subLang = lang
-	}
-	size := float32(max(s.DesktopLyricsSize, 12))
-	if s.DesktopLyricsTaskbar && d.h > 0 {
-		size = max(12, min(size, float32(d.h)-controlsH-14)) // fit the taskbar's strip
-	}
-	weight := s.DesktopLyricsWeight
-	if weight == 0 {
-		weight = 700
-	}
-	align, items := ui.Center, ui.Center
-	if s.DesktopLyricsAlign == "left" {
-		align, items = ui.Start, ui.Start
-	}
-	played, pending := d.playedColor(), d.pendingColor()
-	// The roll springs from the line before to this one: as it settles, in
-	// goes 1 (just changed) to 0 (in place).
-	roll := ui.Box(c.Key("roll")).Fill().AnimateTo("at", float32(cur),
-		ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond}})
-	in := clamp01(float32(cur) - roll)
-	// The line sits at the foot of the window, under the room the panel of
-	// controls takes above it.
-	col := ui.Column(c.Key("col")).Absolute().Left(0).Right(0).Top(controlsH).Bottom(0).Center().
-		AlignItems(items).Gap(6)
-	if free {
-		col.DragWindow() // the unlocked bar moves by its face
-	} else {
-		col.PassThrough()
-	}
-	col.Children(func() {
-		font, subSize := s.DesktopLyricsFont, max(float32(10), size*6/10)
-		line := ui.RichText(c.Key("line")).Lang(lang).
-			FontSize(size).FontWeight(weight).
-			TextColor(pending).
-			TextShadow(0, 1, 6, ui.RGBA(0, 0, 0, 0.45)).
-			TextAlign(align).SingleLine().Shrink(1).MinWidth(0).
-			Translate(0, in*26)
-		if font != "" {
-			line.Font(font)
+func (d *desktopLyrics) view() {
+	c := ui.Current()
+	d.init()
+	a := d.a
+	s := &a.settings
+	pl := a.pl
+	c.SetThemes(appThemes())
+	c.Root().Style(style.Background(func() style.Color {
+		a.settingsRev.Get()
+		if !s.DesktopLyricsBg {
+			return style.Transparent
 		}
-		line.Children(func() {
-			if words := lines[cur].Words; len(words) > 0 {
-				for wi, wd := range words {
-					ui.Text(c.Key(wi), wd.Text).
-						TextColor(wordColor(played, pending, pos, wd.Start, wd.End))
-				}
-			} else {
-				ui.Text(c.Key("plain"), main).TextColor(pending)
+		return d.bgColor()
+	}))
+	// Lyrics coming or going show or hide the bar. A new track clears them
+	// before its own arrive, which keeps what shows as it was until they do.
+	ui.Watch(func() int { return a.ps.lyricsRev.Get() }, func(_, _ int) {
+		if _, loaded := pl.Lyrics(); loaded {
+			d.sync()
+		}
+	})
+	linesFn := func() []lyrics.Line {
+		a.ps.lyricsRev.Get()
+		lines, _ := pl.Lyrics()
+		return lines
+	}
+	ui.Show(func() bool {
+		d.rev.Get()
+		return d.shown
+	}, func() {
+		pos := ui.NewSignal(pl.Position()).OwnedWrite()
+		tick := ui.NewSignal(0).OwnedWrite()
+		type clockKey struct {
+			playing bool
+			seek    int
+			tick    int
+		}
+		ui.Watch(func() clockKey {
+			return clockKey{a.ps.playing.Get(), a.ps.seekRev.Get(), tick.Get()}
+		}, func(k, _ clockKey) {
+			pos.Set(pl.Position())
+			if !k.playing {
+				return
 			}
+			cancel := c.After(40*time.Millisecond, func() { tick.Set(tick.Peek() + 1) })
+			ui.OnCleanup(cancel)
 		})
-		if sub != "" {
-			subText := ui.Text(c.Key("sub"), sub).Lang(subLang).
-				FontSize(subSize).
-				TextColor(pending.Alpha(0.7 * (1 - 0.45 * in))).
-				TextShadow(0, 1, 4, ui.RGBA(0, 0, 0, 0.4)).
-				TextAlign(align).SingleLine().Shrink(1).MinWidth(0).
-				Translate(0, in*26)
-			if font != "" {
-				subText.Font(font)
-			}
+		cur := ui.NewMemo(func() int {
+			return lyrics.Index(linesFn(), pos.Get())
+		})
+		// The roll springs from the line before to this one: as it settles, in
+		// goes 1 (just changed) to 0 (in place).
+		roll := ui.AnimateTo(func() float32 { return float32(cur.Get()) },
+			ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond}})
+		in := func() float32 { return clamp01(float32(cur.Get()) - roll.Get()) }
+
+		ui.Show(func() bool {
+			d.rev.Get()
+			return d.hover
+		}, func() {
+			d.controls(pos)
+		})
+
+		type lineKey struct {
+			cur, settings, lyr, rev int
 		}
+		key := ui.NewMemo(func() lineKey {
+			return lineKey{cur.Get(), a.settingsRev.Get(), a.ps.lyricsRev.Get(), d.rev.Get()}
+		})
+		ui.DynamicOn(key.Get, func(k lineKey) {
+			if k.cur < 0 {
+				return // nothing sung yet
+			}
+			lines := ui.Untrack(linesFn)
+			if k.cur >= len(lines) {
+				return
+			}
+			main, sub, translated := lyricRows(lines, k.cur)
+			if s.DesktopLyricsSingle || s.DesktopLyricsTaskbar {
+				sub = "" // the bar on the taskbar has no room for two lines
+			}
+			lang := lyrics.Lang(lines)
+			subLang := c.Locale() // a translation is in the listener's language
+			if !translated {
+				subLang = lang
+			}
+			size := float32(max(s.DesktopLyricsSize, 12))
+			if s.DesktopLyricsTaskbar && d.h > 0 {
+				size = max(12, min(size, float32(d.h)-controlsH-14)) // fit the taskbar's strip
+			}
+			weight := s.DesktopLyricsWeight
+			if weight == 0 {
+				weight = 700
+			}
+			align, items := style.Center, style.Center
+			if s.DesktopLyricsAlign == "left" {
+				align, items = style.Start, style.Start
+			}
+			played, pending := d.playedColor(), d.pendingColor()
+			// The line sits at the foot of the window, under the room the panel of
+			// controls takes above it.
+			col := ui.Column().Key("col").Style(
+				style.Position(style.Absolute), style.Left(0), style.Right(0),
+				style.Top(controlsH), style.Bottom(0),
+				style.Align(items), style.Justify(style.Center), style.Gap(6),
+			)
+			if s.DesktopLyricsUnlocked {
+				col.DragWindow() // the unlocked bar moves by its face
+			} else {
+				col.PassThrough(true)
+			}
+			col.Children(func() {
+				font, subSize := s.DesktopLyricsFont, max(float32(10), size*6/10)
+				line := ui.RichText(func() {
+					if words := lines[k.cur].Words; len(words) > 0 {
+						for wi, wd := range words {
+							w := wd
+							ui.Text(w.Text).Key(wi).Style(style.TextColor(func() style.Color {
+								return wordColor(played, pending, pos.Get(), w.Start, w.End)
+							}))
+						}
+					} else {
+						ui.Text(main).Key("plain").Style(style.TextColor(pending))
+					}
+				}).Key("line").Lang(lang).Style(
+					style.FontSize(size), style.FontWeight(weight),
+					style.TextColor(pending),
+					ui.TextShadow(0, 1, 6, style.RGBA(0, 0, 0, 0.45)),
+					style.TextAlign(align), style.SingleLine(true),
+					style.Shrink(1), style.MinWidth(0),
+					ui.LivePose(func() style.Transform {
+						return style.Transform{Y: in() * 26}
+					}),
+				)
+				if font != "" {
+					line.Style(style.Font(font))
+				}
+				if sub != "" {
+					subText := ui.Text(sub).Key("sub").Lang(subLang).Style(
+						style.FontSize(subSize),
+						style.TextColor(func() style.Color {
+							return pending.Alpha(0.7 * (1 - 0.45*in()))
+						}),
+						ui.TextShadow(0, 1, 4, style.RGBA(0, 0, 0, 0.4)),
+						style.TextAlign(align), style.SingleLine(true),
+						style.Shrink(1), style.MinWidth(0),
+						ui.LivePose(func() style.Transform {
+							return style.Transform{Y: in() * 26}
+						}),
+					)
+					if font != "" {
+						subText.Style(style.Font(font))
+					}
+				}
+			})
+		})
 	})
 }
