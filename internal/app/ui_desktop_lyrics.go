@@ -279,7 +279,8 @@ func (d *desktopLyrics) close() {
 
 // controls draws the panel that opens over the bar: the song's name and who
 // sings it, how far it has come and how long it is with a bar to seek by,
-// and the buttons to skip, to pause, and to close the bar itself.
+// and the buttons to skip, to pause, to open the settings, and to close the
+// bar itself.
 func (d *desktopLyrics) controls(c *ui.Context) {
 	pl := d.a.pl
 	cur := pl.Current()
@@ -394,6 +395,9 @@ func (d *desktopLyrics) controls(c *ui.Context) {
 				}
 				if panelButton(c.Key("next"), iconNext, 10, white, T("Next")).Clicked() {
 					pl.Next()
+				}
+				if panelButton(c.Key("settings"), iconSettings, 10, white, T("Settings")).Clicked() {
+					d.a.openSettings()
 				}
 				if panelButton(c.Key("close"), iconX, 10, white.Alpha(0.8), T("Close")).Clicked() {
 					d.close()
